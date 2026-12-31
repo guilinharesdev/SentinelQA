@@ -1,0 +1,7 @@
+node_modules/
+artifacts/
+.env
+.next/
+next-env.d.ts
+*.tsbuildinfo
+apps/site/dist/

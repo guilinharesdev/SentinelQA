@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Study Lab | Sentinel QA fixture</title>
+<style>
+:root { color-scheme: dark; font: 16px/1.6 system-ui, sans-serif; background: #090D16; color: #F8FAFC; }
+body { max-width: 880px; margin: 0 auto; padding: 24px; }
+header { border-bottom: 1px solid #243044; color: #94A3B8; padding-bottom: 16px; }
+h1 { font-size: 30px; line-height: 1.2; }
+main { display: grid; grid-template-columns: 2fr 1fr; gap: 24px; margin-top: 32px; }
+section, aside { background: #101827; border: 1px solid #243044; border-radius: 8px; padding: 24px; }
+h2, p { margin: 0 0 16px; }
+#progress { font-family: ui-monospace, monospace; font-size: 24px; }
+fieldset { border: 0; padding: 0; margin: 0 0 24px; }
+label { display: block; margin-top: 8px; }
+button { font: inherit; font-weight: 650; color: #090D16; background: #60a5fa; border: 0; border-radius: 4px; padding: 8px 16px; cursor: pointer; }
+:focus-visible { outline: 3px solid #F8FAFC; outline-offset: 4px; }
+@media (max-width: 580px) { main { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<header>Sentinel QA · Controlled test fixture</header>
+<h1>Study Lab</h1>
+<main>
+<section aria-labelledby="question">
+  <h2 id="question">Quick practice</h2>
+  <form>
+    <fieldset>
+      <legend>What is 2 + 2?</legend>
+      <label><input type="radio" name="answer" value="3" required> Three</label>
+      <label><input type="radio" name="answer" value="4"> Four</label>
+    </fieldset>
+    <button type="submit">Finish session</button>
+  </form>
+  <div id="result" hidden>
+    <h2 data-testid="report-title"></h2>
+    <p id="feedback"></p>
+  </div>
+</section>
+<aside aria-labelledby="session-heading">
+  <h2 id="session-heading">Session progress</h2>
+  <output id="progress">0 / 1</output>
+</aside>
+</main>
+<script>
+const form = document.querySelector('form');
+form.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const answer = new FormData(form).get('answer');
+  document.querySelector('#progress').textContent = '1 / 1';
+  document.querySelector('[data-testid="report-title"]').textContent =
+    location.pathname === '/defective' ? 'Session complete' : 'Performance report';
+  document.querySelector('#feedback').textContent =
+    answer === '4' ? '1 of 1 answers correct.' : '0 of 1 answers correct.';
+  document.querySelector('#result').hidden = false;
+  form.hidden = true;
+});
+</script>
+</body>
+</html>

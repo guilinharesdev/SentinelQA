@@ -1,0 +1,12 @@
+{
+  "schemaVersion": "1.0",
+  "name": "Study session shows a performance report",
+  "steps": [
+    { "action": "navigate", "url": "/defective" },
+    { "action": "assertResponseStatus", "url": "/defective", "expected": 200 },
+    { "action": "check", "target": { "role": "radio", "name": "Four" } },
+    { "action": "click", "target": { "role": "button", "name": "Finish session" } },
+    { "action": "assertText", "target": { "testId": "report-title" }, "expected": "Performance report" },
+    { "action": "screenshot" }
+  ]
+}

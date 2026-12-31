@@ -1,0 +1,264 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  OWNER
+  ADMIN
+  DEVELOPER
+  VIEWER
+}
+
+model User {
+  id           String       @id @default(uuid()) @db.Uuid
+  email        String       @unique
+  passwordHash String
+  createdAt    DateTime     @default(now())
+  sessions     Session[]
+  memberships Membership[]
+}
+
+model Session {
+  digest    String   @id
+  userId    String   @db.Uuid
+  expiresAt DateTime
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Organization {
+  id          String       @id @default(uuid()) @db.Uuid
+  name        String
+  createdAt   DateTime     @default(now())
+  members     Membership[]
+  projects      Project[]
+  planSlug      String?      @db.VarChar(40)
+  executionPlan ExecutionPlan? @relation(fields: [planSlug], references: [slug], onDelete: Restrict)
+
+  @@index([planSlug])
+}
+
+model Membership {
+  userId         String       @db.Uuid
+  organizationId String       @db.Uuid
+  role           Role
+  user           User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  notificationReads NotificationRead[]
+  feedback          AlphaFeedback[]
+
+  @@id([organizationId, userId])
+  @@index([userId])
+}
+
+model Project {
+  id             String        @id @default(uuid()) @db.Uuid
+  organizationId String        @db.Uuid
+  name           String
+  description    String        @default("")
+  archivedAt     DateTime?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  organization   Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  tests          TestCase[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, createdAt, id])
+}
+
+model TestCase {
+  id             String        @id @default(uuid()) @db.Uuid
+  organizationId String        @db.Uuid
+  projectId      String        @db.Uuid
+  name           String
+  createdAt      DateTime      @default(now())
+  project        Project       @relation(fields: [organizationId, projectId], references: [organizationId, id], onDelete: Cascade)
+  versions       TestVersion[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, projectId, createdAt])
+}
+
+model TestVersion {
+  id             String   @id @default(uuid()) @db.Uuid
+  organizationId String   @db.Uuid
+  testCaseId     String   @db.Uuid
+  definition     Json
+  createdAt      DateTime @default(now())
+  testCase       TestCase @relation(fields: [organizationId, testCaseId], references: [organizationId, id], onDelete: Cascade)
+
+  runs           TestRun[]
+  schedules      RunSchedule[]
+
+  @@unique([organizationId, id])
+  @@index([organizationId, testCaseId, createdAt])
+}
+
+enum TestRunStatus {
+  QUEUED
+  RUNNING
+  PASSED
+  FAILED
+  TIMED_OUT
+  INFRASTRUCTURE_ERROR
+}
+
+model TestRun {
+  id             String        @id @default(uuid()) @db.Uuid
+  organizationId String        @db.Uuid
+  testVersionId  String        @db.Uuid
+  requestKey     String        @db.Uuid
+  status         TestRunStatus @default(QUEUED)
+  createdAt      DateTime      @default(now())
+  startedAt      DateTime?
+  finishedAt     DateTime?
+  attemptId      String?       @db.Uuid
+  report         Json?
+  managedArtifacts Boolean             @default(false)
+  artifacts        ExecutionArtifact[]
+  notification     RunNotification?
+  feedback         AlphaFeedback[]
+  testVersion      TestVersion         @relation(fields: [organizationId, testVersionId], references: [organizationId, id], onDelete: Restrict)
+
+  @@unique([organizationId, id])
+  @@unique([organizationId, requestKey])
+  @@index([organizationId, createdAt, id])
+  @@index([status, id])
+  @@index([testVersionId, finishedAt, id])
+}
+
+
+enum ArtifactStorage {
+  LOCAL
+  S3
+}
+
+model ExecutionArtifact {
+  organizationId String          @db.Uuid
+  runId          String          @db.Uuid
+  attemptId      String          @db.Uuid
+  position       Int
+  storage        ArtifactStorage
+  expiresAt      DateTime
+  deletedAt      DateTime?
+  retryAfter     DateTime?
+  run            TestRun         @relation(fields: [organizationId, runId], references: [organizationId, id], onDelete: Restrict)
+
+  @@id([organizationId, runId, attemptId, position])
+  @@index([deletedAt, expiresAt])
+}
+
+enum RunCadence {
+  HOURLY
+  DAILY
+  WEEKLY
+}
+
+enum ScheduleOutcome {
+  QUEUED
+  MONTHLY_LIMIT
+  PENDING_LIMIT
+  INACTIVE_PROJECT
+}
+
+model RunSchedule {
+  id             String           @id @default(uuid()) @db.Uuid
+  organizationId String           @db.Uuid
+  testVersionId  String           @db.Uuid
+  cadence        RunCadence
+  nextAt         DateTime
+  enabled        Boolean          @default(true)
+  lastDueAt      DateTime?
+  lastOutcome    ScheduleOutcome?
+  lastRunId      String?          @db.Uuid
+  testVersion    TestVersion      @relation(fields: [organizationId, testVersionId], references: [organizationId, id], onDelete: Cascade)
+
+  @@unique([organizationId, testVersionId])
+  @@index([enabled, nextAt, id])
+}
+
+enum RunNotificationKind {
+  TEST_FAILED
+  TEST_RECOVERED
+}
+
+model RunNotification {
+  organizationId String              @db.Uuid
+  runId          String              @db.Uuid
+  kind           RunNotificationKind
+  createdAt      DateTime            @default(now())
+  run            TestRun             @relation(fields: [organizationId, runId], references: [organizationId, id], onDelete: Cascade)
+  reads          NotificationRead[]
+
+  @@id([organizationId, runId])
+  @@index([organizationId, createdAt, runId])
+}
+
+model NotificationRead {
+  organizationId String          @db.Uuid
+  runId          String          @db.Uuid
+  userId         String          @db.Uuid
+  readAt         DateTime        @default(now())
+  notification   RunNotification @relation(fields: [organizationId, runId], references: [organizationId, runId], onDelete: Cascade)
+  membership     Membership      @relation(fields: [organizationId, userId], references: [organizationId, userId], onDelete: Cascade)
+
+  @@id([organizationId, runId, userId])
+  @@index([organizationId, userId])
+}
+
+enum AlphaFeedbackCategory {
+  BUG
+  SUGGESTION
+  OTHER
+}
+
+model AlphaFeedback {
+  id             String                 @id @default(uuid()) @db.Uuid
+  organizationId String                 @db.Uuid
+  authorId       String                 @db.Uuid
+  runId          String?                @db.Uuid
+  category       AlphaFeedbackCategory
+  message        String                 @db.VarChar(2000)
+  createdAt      DateTime               @default(now())
+  reviewedAt     DateTime?
+  author         Membership             @relation(fields: [organizationId, authorId], references: [organizationId, userId], onDelete: Cascade)
+  run            TestRun?               @relation(fields: [organizationId, runId], references: [organizationId, id], onDelete: Cascade)
+
+  @@index([organizationId, createdAt, id])
+  @@index([organizationId, authorId, createdAt])
+}
+
+model AlphaInvite {
+  id         String    @id @default(uuid()) @db.Uuid
+  digest     String    @unique @db.VarChar(64)
+  email      String    @db.VarChar(254)
+  createdAt  DateTime  @default(now())
+  expiresAt  DateTime
+  consumedAt DateTime?
+  revokedAt  DateTime?
+
+  @@index([email, expiresAt])
+}
+
+model WorkerHeartbeat {
+  service    String   @id @db.VarChar(32)
+  observedAt DateTime
+}
+
+model ExecutionPlan {
+  slug          String         @id @db.VarChar(40)
+  name          String         @db.VarChar(100)
+  monthlyLimit  Int
+  projectLimit  Int?
+  pendingLimit  Int
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  organizations Organization[]
+}
