@@ -215,3 +215,107 @@ A página `/planos` usa os cinco planos, preços mensais em USD, créditos e rec
 Para inicializar os quatro planos com limites numéricos no banco, aplique as migrações e rode `npm run alpha:plan -- initialize-catalog <limite-pendente>`. Informe a capacidade de fila por organização que esse ambiente suporta. O comando preserva planos já cadastrados e não atribui planos nem cria cobrança. A atribuição por organização é feita com `alpha:plan -- assign`.
 
 O limite de projetos conta apenas os projetos ativos. Arquivar libera espaço. Criar ou restaurar um projeto exige uma vaga disponível. Para um plano personalizado, `alpha:plan -- upsert` aceita o limite de projetos como último argumento opcional, ou `none` para removê-lo explicitamente.
+
+### Cobrança em sandbox
+
+Inicialize o catálogo comercial e aplique as migrações no banco de desenvolvimento.
+Configure os três preços recorrentes mensais em USD de uma conta Stripe de teste.
+Use as variáveis de sandbox de `.env.example`. A chave publicável de teste vai para o Vite.
+Mantenha a chave secreta e o segredo do webhook apenas na API. Ative `BILLING_SANDBOX=true`
+para habilitar a API de teste.
+
+Encaminhe eventos snapshot com Stripe CLI e use o segredo mostrado por `stripe listen`:
+
+```sh
+stripe listen --events customer.subscription.created,customer.subscription.updated,customer.subscription.deleted --forward-to http://localhost:3001/api/v1/billing/stripe/webhook
+```
+
+Entre no painel como proprietário e abra o checkout com um cartão de teste do Stripe.
+Confira se o plano muda após o webhook. Cancele a assinatura de teste pelo painel do Stripe
+e confira a volta ao plano Free.
+
+### Monitoramento operacional
+
+Monitore `/api/v1/health/live` para detectar quando a API deixa de responder e
+`/api/v1/health/ready` para detectar indisponibilidade do banco ou do worker.
+Configure o coletor para alertar após falhas consecutivas na prontidão.
+
+Para medir acúmulo na fila, configure `OPERATIONS_METRICS_TOKEN` com um segredo
+aleatório e use o endpoint privado abaixo no coletor. Configure a URL interna
+da API e mantenha o token no gerenciador de segredos do coletor.
+
+```powershell
+Invoke-RestMethod http://127.0.0.1:3001/api/v1/operations/metrics -Headers @{
+  Authorization = "Bearer $env:OPERATIONS_METRICS_TOKEN"
+}
+```
+
+O JSON informa a prontidão do worker e a contagem e idade da execução mais antiga
+em cada estado ativo. Alerta de idade da fila deve usar `runs.oldestQueuedSeconds`
+e um limite compatível com o tempo de espera aceitável. Use
+`runs.oldestRunningSeconds` para investigar execuções que ultrapassem o tempo
+normal do ambiente. O campo de idade é nulo quando o estado está vazio.
+O endpoint responde 404 sem o token correto e 503 quando o banco está indisponível.
+
+### Gatilho de deploy do GitHub App
+
+Crie um GitHub App privado, conceda leitura de Deployments e assine o evento
+Deployment status. Instale o App apenas nos repositórios autorizados.
+Configure `POST /api/v1/integrations/github/webhook` como URL HTTPS do webhook e
+defina o mesmo segredo no App e em `GITHUB_APP_WEBHOOK_SECRET` na API.
+
+Aplique as migrações em um ambiente de teste. Em `GITHUB_APP_BINDINGS`, configure
+um array JSON com `installationId` e `repositoryId` numéricos, `environment`
+igual ao ambiente do deploy e os UUIDs `organizationId` e `testVersionId` de um
+roteiro autorizado do Study Lab. Cada combinação de instalação, repositório e
+ambiente deve ter apenas um vínculo.
+
+Um deploy concluído com sucesso solicita uma execução pelo fluxo normal da fila.
+Reenvios do mesmo deploy reaproveitam a execução. O commit aparece no relatório
+privado. O executor usa exclusivamente o roteiro salvo no SentinelQA. Se a cota
+impedir a execução, reenvie o webhook pelo GitHub depois de liberar capacidade.
+
+Para consultar pull requests a partir de um relatório, conceda também leitura de
+Pull requests ao App e configure `GITHUB_APP_CLIENT_ID` e `GITHUB_APP_PRIVATE_KEY`
+na API. Passe a chave PEM com quebras de linha ou com sequências literais `\n`
+pelo gerenciador de segredos. A API solicita um token limitado ao repositório
+vinculado e consulta até 30 pull requests associados ao commit quando o usuário
+clica em **Consultar pull requests no GitHub**.
+
+Para publicar resultados como Check Runs, conceda **Checks: Read and write** ao App
+e configure `GITHUB_APP_ID` com seu ID numérico, além das credenciais já descritas.
+Use uma origem pública HTTPS em `APP_ORIGIN` para que o link do Check Run abra o
+relatório. Um proprietário ou administrador pode clicar em **Publicar resultado
+no GitHub** após a conclusão da execução. O GitHub recebe a conclusão e o link
+do painel. O relatório e as capturas continuam disponíveis aos membros da
+organização no SentinelQA.
+
+O operador pode cadastrar um repositório autorizado sem `testVersionId` e usar
+`repositoryName` para exibir um nome no painel. O gatilho começa pausado. Na
+seção Projetos, o proprietário abre um projeto ativo e usa **Vínculos com
+GitHub** para atribuir um roteiro, pausar ou retomar a execução por deploy.
+Vínculos antigos com `testVersionId` continuam funcionando até serem alterados
+pelo painel. Para revogar o acesso da organização ao repositório, remova o
+vínculo da configuração do servidor.
+
+### Ambiente descartável no Windows
+
+Com o Docker Compose disponível, inicie PostgreSQL e Redis locais e aguarde as
+sondagens de saúde. Os dados são descartáveis e as portas só escutam em localhost.
+Use estas credenciais exclusivamente neste ambiente.
+
+```powershell
+docker compose -f compose.test.yaml up -d --wait
+$env:DATABASE_URL = 'postgresql://sentinelqa_test:sentinelqa_local_test@127.0.0.1:55432/sentinelqa_test?schema=public'
+$env:REDIS_URL = 'redis://127.0.0.1:56379/0'
+npm.cmd run db:generate
+npm.cmd run db:migrate
+npm.cmd run test:health
+npm.cmd run test:api
+npm.cmd run test:runs
+```
+
+Rode as suítes em sequência. Para devolver os recursos quando terminar, use
+`docker compose -f compose.test.yaml down`. O encerramento descarta os dados de
+teste. Os testes com Stripe e GitHub reais em sandbox ainda requerem as contas
+e configurações descritas nas seções correspondentes.

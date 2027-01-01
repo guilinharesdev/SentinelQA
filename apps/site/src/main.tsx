@@ -190,7 +190,7 @@ function ArticlePage({ article }: { article: Article }) {
 function App() {
   const path = location.pathname.replace(/\/$/, '') || '/';
   if (['/painel', '/entrar', '/cadastro'].includes(path)) return <Suspense fallback={<p className="loading-site" role="status">Carregando painel…</p>}>
-    <Dashboard initialRegister={path === '/cadastro'} publicHref="/" />
+    <Dashboard initialRegister={path === '/cadastro'} publicHref="/" stripeTestKey={import.meta.env.VITE_STRIPE_TEST_PUBLISHABLE_KEY} />
   </Suspense>;
   if (path === '/') return <Home />;
   if (path === '/planos') return <Plans />;

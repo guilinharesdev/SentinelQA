@@ -57,6 +57,19 @@ Os valores são da seção 25, confirmada pelo usuário como referência. O cat�
 
 ## Como abrir em outro computador
 
+A próxima máquina roda **Linux nativo**. Use PostgreSQL e Redis instalados
+diretamente no Linux ou serviços de desenvolvimento já disponíveis. O WSL
+não faz parte desse fluxo. Docker Compose é opcional. No Debian ou Ubuntu,
+se faltarem bibliotecas do navegador, use
+`pnpm exec playwright install --with-deps chromium --only-shell`.
+
+A cópia precisa incluir os arquivos novos e modificados ainda não registrados
+no Git. Confira `git status --short` na origem e no destino antes de editar.
+Leve o lockfile, o briefing, as migrações, os testes, os módulos da API e as
+skills locais. Reinstale dependências no Linux. Banco, credenciais, contêineres,
+processos e capturas externas ao repositório são configurações separadas.
+Neste Windows não foi criado um banco do projeto nem instalado o Docker.
+
 Instale Node compatível com `package.json` (mínimo 18.19), pnpm 10.32.1, PostgreSQL e Redis. Provisionar um banco local persistente evita perder as contas ao trocar de sessão. Para transportar contas, organizações e histórico existentes, restaure um backup do banco e leve as evidências do volume ou bucket correspondente. O ambiente anterior usava um banco local `sentinel_preview` em um cluster temporário. Processos de localhost e dados desse cluster não acompanham a cópia do código.
 
 ```sh
@@ -85,7 +98,7 @@ Inicie os serviços em terminais separados, com as variáveis correspondentes ca
 | Worker | `npm run worker:dev` |
 | Interface | `npm run site:dev` |
 
-Abra [Planos](http://localhost:3000/planos), [Entrar](http://localhost:3000/entrar), [Criar conta](http://localhost:3000/cadastro) ou [Painel](http://localhost:3000/painel). As últimas intervenções da sessão foram abrir a página de Planos, ligar a API e o worker e confirmar cadastro, login e sessão com uma conta fictícia descartável no banco novo.
+Abra [Planos](http://localhost:3000/planos), [Entrar](http://localhost:3000/entrar), [Criar conta](http://localhost:3000/cadastro) ou [Painel](http://localhost:3000/painel).
 
 - O Vite sozinho serve páginas públicas. Login precisa de API e PostgreSQL. Execuções também precisam de Redis, worker e Chromium.
 - Se o banco for novo, crie uma conta ou restaure o backup. Uma conta da sessão anterior pode não existir neste banco.
@@ -100,17 +113,29 @@ Abra [Planos](http://localhost:3000/planos), [Entrar](http://localhost:3000/entr
 2. Com Chromium instalado, rode `npm test`. Para testar o motor isolado, use `npm run run:fixture -- tests/fixtures/passing.json` e depois `npm run run:fixture -- tests/fixtures/defective.json`. A segunda deve registrar falha de asserção e sair com código 1.
 3. Use **PostgreSQL e Redis descartáveis**, separados do banco que você quer preservar. Aplique as migrações e rode os testes pertinentes entre `test:api`, `test:runs`, `test:schedules`, `test:invites` e `test:health`. Evite rodar suítes com workers diferentes no mesmo ambiente de teste simultaneamente.
 4. Para `npm run test:web`, configure `WEB_TEST_URL` e `DATABASE_URL` do ambiente de teste, inicie API, worker e Vite e faça o teste apontar para os mesmos artefatos. Ele cria e remove contas e organizações de teste. Use `WEB_TEST_SCREENSHOTS` se quiser guardar capturas da validação.
-5. Os testes citados nesta transferência são resultados da máquina anterior. Valide novamente no ambiente novo.
+5. Neste Windows, a checagem de tipos, o build e os 16 testes locais passaram, incluindo Chromium e Stripe/GitHub simulados. Repita no Linux. A validação com PostgreSQL e Redis reais não foi executada nesta máquina.
 
-## Próxima entrega — cobrança em sandbox na Fase 5
+## Fase 5 — estado atual
 
-A última mudança funcional foi a comparação pública dos planos e o limite de projetos ativos. **O próximo trabalho é a fundação de cobrança em sandbox.** O usuário já confirmou a seção 25 como referência. Não precisa reenviar nem redefinir os planos para começar.
+O catálogo, as cotas e os limites de projetos estão implementados. A cobrança em
+sandbox usa Stripe Checkout embutido e webhook assinado. Os testes simulados
+cobrem ativação, reenvio e cancelamento. Um pagamento real de teste depende da
+conta Stripe sandbox, dos preços e da configuração local descrita no README.
 
-1. Releia as seções 25 e 35 do briefing e confira [commercial-plans.ts](packages/shared/commercial-plans.ts), [run-admission.ts](packages/database/run-admission.ts) e a API.
-2. Defina a interface do provedor de pagamentos, as entidades de assinatura e a persistência idempotente de eventos. O briefing admite Stripe ou um *Merchant of Record* adequado. Consulte a documentação oficial do provedor escolhido e trabalhe com credenciais e identificadores de teste.
-3. Proteja as operações de assinatura pelo papel de proprietário. Vincule os eventos à organização e ao plano corretos, valide assinaturas de webhook e trate reenvios, eventos fora de ordem e cancelamentos. Prepare a experiência de pagamento no próprio site com o fluxo seguro do provedor. O SentinelQA não deve guardar dados de cartão.
-4. Mantenha cobrança real desativada. A ativação depende de entidade, representante, elegibilidade do provedor e obrigações fiscais, conforme o briefing. Os meios de pagamento e a conversão comercial dos créditos permanecem em aberto. Valide o sandbox com dados fictícios e registre os resultados.
-5. Depois, prossiga pela integração GitHub, onboarding, documentação pública e monitoramento operacional da Fase 5. A Fase 6 cobre regressão visual, acessibilidade, desempenho, análises avançadas e outras extensões.
+A GitHub App aceita deploys bem-sucedidos de repositórios autorizados, executa
+o roteiro salvo do Study Lab e registra o commit. O proprietário pode vincular,
+pausar e retomar no painel. O relatório consulta pull requests e permite a
+publicação manual de Check Runs a proprietários e administradores. A validação
+com uma instalação GitHub de teste e webhook HTTPS continua pendente.
+
+A página /documentacao descreve o primeiro teste, e o painel orienta a criação
+do primeiro projeto. As sondagens de saúde e as métricas privadas de fila já
+estão disponíveis. A configuração e a validação dos alertas dependem do
+ambiente de operação.
+
+Para validar com PostgreSQL e Redis descartáveis, use serviços de teste separados. Se preferir contêineres, consulte o ambiente Docker
+Compose documentado no README. Aplique as migrações apenas no banco preparado
+para testes. Preserve o Study Lab como alvo da validação.
 
 ## Restrições do executor e critério de entrega
 

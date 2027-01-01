@@ -1,3 +1,7 @@
+import { githubPublishCheck, githubPullRequests } from './github-client.js';
+import { githubWebhook, hasGitHubBinding, listGitHubBindings, saveGitHubBinding } from './github.js';
+import { operationalSnapshot } from './operations.js';
+import { applyBillingEvent, billingPlan, startBillingCheckout } from './billing.js';
 import {
   BadRequestException, Body, ConflictException, Controller, ForbiddenException,
   Get, Headers, HttpCode, Inject, NotFoundException, Param, Patch, Post, Query, Req, Res,
@@ -77,7 +81,7 @@ class BrowserRequestGuard implements CanActivate {
     const request = http.getRequest<Request>();
     const response = http.getResponse<Response>();
     response.set({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
-    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method)) return true;
+    if (['GET', 'HEAD', 'OPTIONS'].includes(request.method) || (request.method === 'POST' && ['/api/v1/billing/stripe/webhook', '/api/v1/integrations/github/webhook'].includes(request.path))) return true;
     if (!request.headers.origin || !allowedOrigins.has(request.headers.origin)) {
       throw new ForbiddenException('Request origin does not match');
     }
@@ -176,6 +180,33 @@ export class ApiController {
     return { status: 'ok' };
   }
 
+  @Get('organizations/:org/integrations/github/bindings')
+  async listRepositoryBindings(@Req() request: Request, @Param('org') org: string) {
+    const organizationId = await this.authorize(request, org, [Role.OWNER]);
+    return listGitHubBindings(this.database, organizationId);
+  }
+
+  @Patch('organizations/:org/integrations/github/bindings/:binding')
+  async updateRepositoryBinding(@Req() request: Request, @Param('org') org: string,
+    @Param('binding') binding: string, @Body() input: unknown) {
+    const organizationId = await this.authorize(request, org, [Role.OWNER]);
+    const id = read(z.string().regex(/^[a-f0-9]{64}$/), binding);
+    const settings = read(z.object({ enabled: z.boolean(), testVersionId: uuid.optional() }).strict(), input);
+    return saveGitHubBinding(this.database, organizationId, id, settings);
+  }
+
+  @Post('integrations/github/webhook')
+  @HttpCode(204)
+  async receiveGitHubWebhook(@Req() request: Request & { rawBody?: Buffer },
+    @Headers('x-hub-signature-256') signature?: string, @Headers('x-github-event') event?: string) {
+    await githubWebhook(this.database, request.rawBody, signature, event, this.executionLimits);
+  }
+
+  @Get('operations/metrics')
+  operationsMetrics(@Headers('authorization') authorization?: string) {
+    return operationalSnapshot(this.database, authorization);
+  }
+
   @Get('auth/registration')
   registrationMode() {
     return { inviteRequired: this.inviteOnly };
@@ -264,6 +295,20 @@ export class ApiController {
     return this.database.organization.create({
       data: { ...fields, members: { create: { userId, role: Role.OWNER } } },
     });
+  }
+
+  @Post('organizations/:org/billing/checkout')
+  async billingCheckout(@Req() request: Request, @Param('org') org: string, @Body() input: unknown) {
+    const organizationId = await this.authorize(request, org, [Role.OWNER]);
+    const { plan } = read(z.object({ plan: billingPlan }).strict(), input);
+    return startBillingCheckout(this.database, organizationId, plan, request.headers.origin!);
+  }
+
+  @Post('billing/stripe/webhook')
+  @HttpCode(204)
+  async billingWebhook(@Req() request: Request & { rawBody?: Buffer }, @Headers('stripe-signature') signature?: string) {
+    if (!request.rawBody || !signature) throw new BadRequestException('Stripe signature and raw body are required');
+    await applyBillingEvent(this.database, request.rawBody, signature);
   }
 
   @Get('organizations/:org/projects')
@@ -562,6 +607,7 @@ export class ApiController {
       where: { organizationId, id: read(uuid, run) },
       select: {
         ...runSummary, report: true, attemptId: true, managedArtifacts: true,
+        githubRun: { select: { commitSha: true, deploymentId: true } },
         artifacts: {
           where: { deletedAt: null, expiresAt: { gt: new Date() } },
           select: { attemptId: true, position: true },
@@ -574,6 +620,53 @@ export class ApiController {
       .filter((artifact) => artifact.attemptId === attemptId && result.finishedAt !== null)
       .map(({ position }) => position) : null;
     return { ...runDetail, screenshotPositions };
+  }
+
+  @Get('organizations/:org/test-runs/:run/github/pull-requests')
+  async pullRequestsForRun(@Req() request: Request, @Param('org') org: string, @Param('run') run: string) {
+    const organizationId = await this.authorize(request, org);
+    const result = await this.database.testRun.findFirst({
+      where: { organizationId, id: read(uuid, run) },
+      select: { testVersionId: true, githubRun: true },
+    });
+    const association = result?.githubRun;
+    if (!association || !hasGitHubBinding(organizationId, association)) {
+      throw new NotFoundException('GitHub association not found');
+    }
+    return githubPullRequests(association);
+  }
+
+  @Post('organizations/:org/test-runs/:run/github/check')
+  @HttpCode(200)
+  async publishGitHubCheck(@Req() request: Request, @Param('org') org: string, @Param('run') run: string) {
+    const organizationId = await this.authorize(request, org, [Role.OWNER, Role.ADMIN]);
+    const runId = read(uuid, run);
+    const origin = process.env.APP_ORIGIN;
+    if (!origin || new URL(origin).protocol !== 'https:') {
+      throw new ServiceUnavailableException('GitHub Check Runs require an HTTPS APP_ORIGIN');
+    }
+    const details = new URL('/painel', origin);
+    details.search = new URLSearchParams({ org: organizationId, run: runId }).toString();
+
+    return this.database.$transaction(async (tx) => {
+      await tx.$queryRaw`
+        SELECT g."runId" FROM "GitHubRun" g JOIN "TestRun" r ON r.id = g."runId"
+        WHERE r.id = ${runId}::uuid AND r."organizationId" = ${organizationId}::uuid FOR UPDATE OF g
+      `;
+      const result = await tx.testRun.findFirst({
+        where: { organizationId, id: runId },
+        select: { testVersionId: true, status: true, finishedAt: true, githubRun: true },
+      });
+      const association = result?.githubRun;
+      if (!association || !hasGitHubBinding(organizationId, association)) {
+        throw new NotFoundException('GitHub association not found');
+      }
+      const { status, finishedAt } = result;
+      if (!finishedAt || status === 'QUEUED' || status === 'RUNNING') {
+        throw new ConflictException('Run is not complete');
+      }
+      return githubPublishCheck({ ...association, runId, status, finishedAt, detailsUrl: details.href });
+    }, { timeout: 25000 });
   }
 
   @Post('organizations/:org/test-runs/:run/failure-analysis')

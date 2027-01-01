@@ -37,6 +37,7 @@ model Organization {
   id          String       @id @default(uuid()) @db.Uuid
   name        String
   createdAt   DateTime     @default(now())
+  billingSubscription BillingSubscription?
   members     Membership[]
   projects      Project[]
   planSlug      String?      @db.VarChar(40)
@@ -96,6 +97,7 @@ model TestVersion {
 
   runs           TestRun[]
   schedules      RunSchedule[]
+  githubBindings GitHubBinding[]
 
   @@unique([organizationId, id])
   @@index([organizationId, testCaseId, createdAt])
@@ -124,6 +126,7 @@ model TestRun {
   managedArtifacts Boolean             @default(false)
   artifacts        ExecutionArtifact[]
   notification     RunNotification?
+  githubRun        GitHubRun?
   feedback         AlphaFeedback[]
   testVersion      TestVersion         @relation(fields: [organizationId, testVersionId], references: [organizationId, id], onDelete: Restrict)
 
@@ -261,4 +264,38 @@ model ExecutionPlan {
   createdAt     DateTime       @default(now())
   updatedAt     DateTime       @updatedAt
   organizations Organization[]
+}
+
+model BillingSubscription {
+  organizationId String @id @db.Uuid
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  providerSubscriptionId String? @unique
+  providerCustomerId String? @unique
+  planSlug String @db.VarChar(40)
+  status String
+  updatedAt DateTime @updatedAt
+}
+
+model BillingEvent {
+  id String @id
+  receivedAt DateTime @default(now())
+}
+
+model GitHubRun {
+  runId          String @id @db.Uuid
+  run            TestRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  installationId String
+  repositoryId   String
+  deploymentId   String
+  commitSha      String
+}
+
+model GitHubBinding {
+  id             String       @id @db.VarChar(64)
+  organizationId String       @db.Uuid
+  testVersionId  String?      @db.Uuid
+  testVersion    TestVersion? @relation(fields: [organizationId, testVersionId], references: [organizationId, id], onDelete: Cascade)
+  enabled        Boolean      @default(false)
+
+  @@index([organizationId])
 }

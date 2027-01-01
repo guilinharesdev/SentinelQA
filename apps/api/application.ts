@@ -19,7 +19,7 @@ export async function createApi(
   const app = await NestFactory.create({
     module: ApiModule,
     providers: [{ provide: PlanDrafts, useValue: new PlanDrafts(planner, failure) }],
-  }, { logger: mode === 'test' ? false : undefined });
+  }, { rawBody: true, logger: mode === 'test' ? false : undefined });
   const database = app.get(PrismaClient);
   await database.$connect();
   app.getHttpAdapter().getInstance().disable('x-powered-by');

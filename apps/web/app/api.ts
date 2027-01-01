@@ -21,6 +21,7 @@ export type Run = {
   finishedAt: string | null;
 };
 export type RunDetail = Run & {
+  githubRun?: { commitSha: string; deploymentId: string } | null;
   screenshotPositions: number[] | null;
   report: {
     name?: string;

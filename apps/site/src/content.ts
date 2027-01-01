@@ -22,11 +22,13 @@ export const articles: Record<string, Article> = {
   },
   '/documentacao': {
     title: 'Documentação',
-    intro: 'Primeiros passos para executar e interpretar um teste no SentinelQA.',
+    intro: 'Execute seu primeiro teste no Study Lab e aprenda a interpretar o relatório.',
     sections: [
-      { title: 'Criar um teste', body: 'No painel, abra Projetos, selecione um projeto e clique em Novo teste. Cole ou edite o plano JSON e salve.' },
-      { title: 'Usar a demonstração', body: 'O roteiro inicial abre o Study Lab. Troque a primeira rota para /defective para reproduzir uma falha conhecida.' },
-      { title: 'Ler os resultados', body: 'Falhas de verificação aparecem com o valor esperado e o observado. Erros de infraestrutura têm um estado próprio.' },
+      { title: '1. Crie uma organização e um projeto', body: 'Entre no painel e crie uma organização. Na Visão geral, escolha Começar com um projeto, dê um nome e salve. Se já existe um projeto ativo, use Abrir projeto para testar.' },
+      { title: '2. Revise e salve o roteiro', body: 'Abra Novo teste. O editor já traz um roteiro para o Study Lab, o ambiente controlado desta versão. Revise o JSON e clique em Salvar teste. Se a IA estiver configurada, você também pode descrever o cenário com dados fictícios, gerar um rascunho e revisá-lo antes de salvar.' },
+      { title: '3. Execute e acompanhe', body: 'Clique em Executar teste. O pedido entra na fila e o painel abre o relatório. Se fechar o relatório, você pode reabri-lo em Execuções.' },
+      { title: '4. Confira a evidência', body: 'Veja os passos executados, as verificações e a captura quando disponível. Em uma falha de verificação, compare o valor esperado com o observado. Se aparecer um erro de infraestrutura, confira a fila antes de tentar novamente.' },
+      { title: 'Experimente uma falha conhecida', body: 'Crie outro teste e troque a rota inicial do roteiro para /defective. Execute e compare o relatório com o do primeiro teste. A execução desta versão está limitada ao Study Lab.' },
     ],
   },
   '/novidades': {

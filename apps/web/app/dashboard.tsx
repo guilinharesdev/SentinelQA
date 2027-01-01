@@ -4,6 +4,7 @@ import {
   Activity, Bell, MessageSquare, ArrowDownRight, ArrowRight, CircleAlert, ClipboardList, FlaskConical, FolderOpen,
   LayoutDashboard, LogOut, Plus, ScanLine, Terminal, Timer, X,
 } from 'lucide-react';
+import { BillingCheckout } from './billing-checkout';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import {
   api, ApiError, fixturePlan, formatDate, labels,
@@ -99,7 +100,7 @@ function Auth({ onAuthenticated, initialRegister, publicHref }: {
   </main>;
 }
 
-export function Dashboard({ initialRegister = false, publicHref }: { initialRegister?: boolean; publicHref?: string } = {}) {
+export function Dashboard({ initialRegister = false, publicHref, stripeTestKey }: { initialRegister?: boolean; publicHref?: string; stripeTestKey?: string } = {}) {
   const [user, setUser] = useState<User | null | undefined>();
   const [sessionError, setSessionError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -117,7 +118,7 @@ export function Dashboard({ initialRegister = false, publicHref }: { initialRegi
       : <p role="status">Carregando painel…</p>}
   </section></main>;
   if (user === null) return <Auth onAuthenticated={setUser} initialRegister={initialRegister} publicHref={publicHref} />;
-  return <Workspace user={user} onLogout={() => setUser(null)} publicHref={publicHref} />;
+  return <Workspace user={user} onLogout={() => setUser(null)} publicHref={publicHref} stripeTestKey={stripeTestKey} />;
 }
 
 const sections = [
@@ -129,10 +130,22 @@ const sections = [
 ] as const;
 type Section = typeof sections[number]['label'];
 
-function Workspace({ user, onLogout, publicHref }: { user: User; onLogout: () => void; publicHref?: string }) {
+function Workspace({ user, onLogout, publicHref, stripeTestKey }: { user: User; onLogout: () => void; publicHref?: string; stripeTestKey?: string }) {
   const [revision, setRevision] = useState(0);
   const [organizationId, setOrganizationId] = useState('');
   const [section, setSection] = useState<Section>('Visão geral');
+  const [reportLink, setReportLink] = useState<{ org: string; run: string }>();
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const org = query.get('org');
+    const run = query.get('run');
+    const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
+    if (org && run && uuid.test(org) && uuid.test(run)) {
+      setOrganizationId(org);
+      setReportLink({ org, run });
+      setSection('Execuções');
+    }
+  }, []);
   const [creating, setCreating] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -186,7 +199,7 @@ function Workspace({ user, onLogout, publicHref }: { user: User; onLogout: () =>
         <div className="org-switch">
           <label className="sr-only" htmlFor="organization">Organização</label>
           <select id="organization" value={active?.organization.id ?? ''} disabled={!items.length}
-            onChange={(event) => setOrganizationId(event.target.value)}>
+            onChange={(event) => { setReportLink(undefined); setOrganizationId(event.target.value); }}>
             {!items.length && <option value="">Nenhuma organização</option>}
             {items.map(({ organization }) => <option key={organization.id} value={organization.id}>{organization.name}</option>)}
           </select>
@@ -207,7 +220,7 @@ function Workspace({ user, onLogout, publicHref }: { user: User; onLogout: () =>
               {active && <button type="button" onClick={() => setCreating(false)}>Cancelar</button>}</div>
           </form>
         </section>}
-        {active && <OrganizationView key={active.organization.id} membership={active} section={section} navigate={setSection} />}
+        {active && <OrganizationView key={active.organization.id} membership={active} stripeTestKey={stripeTestKey} linkedRunId={reportLink?.org === active.organization.id ? reportLink.run : undefined} section={section} navigate={setSection} />}
       </main>
     </div>
   </div>;
@@ -229,15 +242,16 @@ function RunTable({ runs, onSelect }: { runs: Run[]; onSelect: (id: string) => v
   </table></div>;
 }
 
-function OrganizationView({ membership, section, navigate }: {
-  membership: Membership; section: Section; navigate: (section: Section) => void;
+function OrganizationView({ membership, section, navigate, stripeTestKey, linkedRunId }: {
+  membership: Membership; stripeTestKey?: string; linkedRunId?: string; section: Section; navigate: (section: Section) => void;
 }) {
   const path = '/organizations/' + membership.organization.id;
   const canManage = ['OWNER', 'ADMIN'].includes(membership.role);
   const canWrite = membership.role !== 'VIEWER';
   const [revision, setRevision] = useState(0);
   const [projectId, setProjectId] = useState('');
-  const [runId, setRunId] = useState('');
+  const [openProjectForm, setOpenProjectForm] = useState(false);
+  const [runId, setRunId] = useState(linkedRunId ?? '');
   const [feedbackRunId, setFeedbackRunId] = useState('');
   const [cursor, setCursor] = useState<string>();
   const projects = useResource<Page<Project>>(path + '/projects?limit=100', revision);
@@ -248,6 +262,7 @@ function OrganizationView({ membership, section, navigate }: {
   const project = projects?.value?.items.find(({ id }) => id === projectId);
   const recentRuns = recent?.value?.items ?? [];
   const history = cursor ? older : recent;
+  const firstProject = projects?.value?.items.find((item) => !item.archivedAt);
   const passed = recentRuns.filter(({ status }) => status === 'PASSED').length;
   const failed = recentRuns.filter(({ status }) => status === 'FAILED').length;
   const rate = passed + failed > 0 ? Math.round((passed / (passed + failed)) * 100) + '%' : '—';
@@ -269,6 +284,19 @@ function OrganizationView({ membership, section, navigate }: {
       {section === 'Visão geral' && <button className="primary" onClick={() => navigate('Projetos')}>Abrir projetos <ArrowRight size={16} /></button>}
     </div>
     {section === 'Visão geral' && <>
+      {canWrite && projects?.value && !projects.error && recent?.value && !recent.error && !recentRuns.length && (firstProject || canManage) && <section className="panel" aria-labelledby="first-run-heading">
+          <div className="panel-heading">
+            <div>
+              <h2 id="first-run-heading">Seu primeiro teste</h2>
+              <p>Use o roteiro pronto do Study Lab. Depois de executar, abra o relatório para ver as verificações e a captura.</p>
+            </div>
+            <button className="primary" onClick={() => {
+              setProjectId(firstProject?.id ?? '');
+              setOpenProjectForm(!firstProject);
+              navigate('Projetos');
+            }}>{firstProject ? 'Abrir projeto para testar' : 'Começar com um projeto'} <ArrowRight size={16} /></button>
+          </div>
+        </section>}
       <div className="metrics">
         <Metric label="Projetos" value={projects?.value ? projects.value.items.length + (projects.value.nextCursor ? '+' : '') : '—'} icon={<FolderOpen size={17} />} />
         <Metric label="Execuções recentes" value={recent?.value ? recentRuns.length : '—'} icon={<Activity size={17} />} />
@@ -276,6 +304,7 @@ function OrganizationView({ membership, section, navigate }: {
         <Metric label="Testes com falha" value={recent?.value ? failed : '—'} icon={<CircleAlert size={17} />} />
       </div>
       <ErrorLine>{projects?.error}</ErrorLine>
+      {membership.role === 'OWNER' && stripeTestKey && stripeTestKey.startsWith('pk_test_') && <BillingCheckout path={path} publishableKey={stripeTestKey} />}
       <section className="panel" aria-label="Uso da organização">
         <div className="panel-heading"><div><h2>Uso da organização</h2>
           <p>{usage?.value?.plan ? 'Plano: ' + usage.value.plan.name : 'Uma execução conta ao entrar na fila.'}</p></div>
@@ -298,15 +327,15 @@ function OrganizationView({ membership, section, navigate }: {
       </section>
     </>}
     {section === 'Projetos' && <>
-      <Projects path={path} data={projects} selected={projectId} select={setProjectId} canManage={canManage} refresh={refresh} />
-      {project && <ProjectTests key={project.id} path={path} project={project} canWrite={canWrite}
+      <Projects path={path} data={projects} selected={projectId} select={setProjectId} initiallyCreating={openProjectForm} onCloseCreate={() => setOpenProjectForm(false)} canManage={canManage} refresh={refresh} />
+      {project && <ProjectTests key={project.id} path={path} project={project} canWrite={canWrite} canBindGitHub={membership.role === 'OWNER'}
         canManage={canManage} refresh={refresh} openRun={openRun} />}
     </>}
     {section === 'Notificações' && <NotificationFeed path={path} openRun={openRun} />}
     {section === 'Feedback' && <FeedbackPanel path={path} recentRuns={recentRuns} initialRunId={feedbackRunId}
       canManage={canManage} clearLinkedRun={() => setFeedbackRunId('')} openRun={openRun} />}
     {section === 'Execuções' && <>
-      {runId && <Report key={runId} path={path} runId={runId} canAnalyze={canWrite} onFeedback={() => {
+      {runId && <Report key={runId} path={path} runId={runId} canAnalyze={canWrite} canPublishCheck={canManage} onFeedback={() => {
         setFeedbackRunId(runId);
         navigate('Feedback');
       }} close={() => setRunId('')} />}
@@ -473,13 +502,18 @@ function Metric({ label, value, icon }: { label: string; value: string | number;
   return <div className="metric"><div>{label}<span aria-hidden="true">{icon}</span></div><strong>{value}</strong></div>;
 }
 
-function Projects({ path, data, selected, select, canManage, refresh }: {
+function Projects({ path, data, selected, select, canManage, refresh, initiallyCreating, onCloseCreate }: {
   path: string; data?: { value?: Page<Project>; error?: string }; selected: string;
   select: (id: string) => void; canManage: boolean; refresh: () => void;
+  initiallyCreating: boolean; onCloseCreate: () => void;
 }) {
-  const [creating, setCreating] = useState(false);
+  const [creating, setCreating] = useState(initiallyCreating);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  function closeCreate() {
+    setCreating(false);
+    onCloseCreate();
+  }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const values = Object.fromEntries(new FormData(event.currentTarget));
@@ -489,7 +523,7 @@ function Projects({ path, data, selected, select, canManage, refresh }: {
       const project = await api<Project>(path + '/projects', { method: 'POST', body: values });
       select(project.id);
       refresh();
-      setCreating(false);
+      closeCreate();
     } catch (cause) {
       setError(message(cause));
     } finally {
@@ -498,14 +532,14 @@ function Projects({ path, data, selected, select, canManage, refresh }: {
   }
   return <section className="panel">
     <div className="panel-heading"><div><h2>Lista de projetos</h2><p>Escolha um projeto para ver seus roteiros de teste.</p></div>
-      {canManage && <button className="primary" aria-expanded={creating} onClick={() => setCreating(!creating)}><Plus size={16} /> Novo projeto</button>}</div>
+      {canManage && <button className="primary" aria-expanded={creating} onClick={() => creating ? closeCreate() : setCreating(true)}><Plus size={16} /> Novo projeto</button>}</div>
     <ErrorLine>{data?.error}</ErrorLine>
     {creating && <form className="form embedded" onSubmit={submit}>
       <label>Nome do projeto<input name="name" required maxLength={120} /></label>
       <label>Descrição<input name="description" maxLength={1000} /></label>
       <ErrorLine>{error}</ErrorLine>
       <div className="actions"><button className="primary" disabled={busy}>Criar projeto</button>
-        <button type="button" onClick={() => setCreating(false)}>Cancelar</button></div>
+        <button type="button" onClick={closeCreate}>Cancelar</button></div>
     </form>}
     {data?.value ? data.value.items.length ?
       <ul className="project-list">{data.value.items.map((project) => <li key={project.id}><button
@@ -593,8 +627,72 @@ function ScheduleControls({ endpoint, versionId, existing, canManage, archived, 
   </div>;
 }
 
-function ProjectTests({ path, project, canWrite, canManage, refresh, openRun }: {
-  path: string; project: Project; canWrite: boolean; canManage: boolean; refresh: () => void; openRun: (id: string) => void;
+type RepositoryBinding = {
+  id: string;
+  repository: string;
+  environment: string;
+  enabled: boolean;
+  testVersionId: string | null;
+};
+
+function GitHubBindingForm({ binding, endpoint, tests, onSaved }: {
+  binding: RepositoryBinding; endpoint: string; tests: TestCase[]; onSaved: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  async function save(enabled: boolean, testVersionId?: string) {
+    setBusy(true);
+    setError('');
+    try {
+      await api(endpoint + '/' + binding.id, { method: 'PATCH', body: { enabled, testVersionId } });
+      onSaved();
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+  function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const version = new FormData(event.currentTarget).get('version');
+    if (typeof version === 'string' && version) void save(true, version);
+  }
+  return <form className="form" onSubmit={submit}>
+    <div><strong>{binding.repository}</strong><p>{binding.environment} · {binding.enabled ? 'Ativo' : 'Pausado'}</p></div>
+    <label>Roteiro para o deploy<select name="version" required defaultValue="">
+      <option value="" disabled>Selecione um roteiro deste projeto</option>
+      {tests.flatMap((item) => item.versions.slice(0, 1).map(({ id }) => <option key={id} value={id}>
+        {item.name}{id === binding.testVersionId ? ' (vinculado)' : ''}
+      </option>))}
+    </select></label>
+    <div className="actions">
+      <button className="primary" disabled={busy || !tests.some((item) => item.versions.length)}>Vincular roteiro</button>
+      {binding.enabled && <button type="button" disabled={busy} onClick={() => void save(false)}>Pausar gatilho</button>}
+      {!binding.enabled && binding.testVersionId && <button type="button" disabled={busy} onClick={() => void save(true)}>Retomar gatilho</button>}
+    </div>
+    <ErrorLine>{error}</ErrorLine>
+  </form>;
+}
+
+function GitHubBindingsPanel({ path, tests }: { path: string; tests: TestCase[] }) {
+  const [revision, setRevision] = useState(0);
+  const endpoint = path + '/integrations/github/bindings';
+  const result = useResource<{ items: RepositoryBinding[] }>(endpoint, revision);
+  if (!result?.error && !result?.value?.items.length) return null;
+  return <section className="panel" aria-label="Vínculos com GitHub">
+    <div className="panel-heading"><div><h2>Vínculos com GitHub</h2>
+      <p>Escolha qual roteiro do Study Lab executar após um deploy bem-sucedido.</p></div></div>
+    <ErrorLine>{result?.error}</ErrorLine>
+    <div className="panel-footer">
+      {result?.value?.items.map((binding) => <GitHubBindingForm
+        key={binding.id + ':' + binding.enabled + ':' + binding.testVersionId} binding={binding}
+        endpoint={endpoint} tests={tests} onSaved={() => setRevision((value) => value + 1)} />)}
+    </div>
+  </section>;
+}
+
+function ProjectTests({ path, project, canWrite, canManage, canBindGitHub, refresh, openRun }: {
+  path: string; project: Project; canWrite: boolean; canManage: boolean; canBindGitHub: boolean; refresh: () => void; openRun: (id: string) => void;
 }) {
   const [revision, setRevision] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -652,7 +750,7 @@ function ProjectTests({ path, project, canWrite, canManage, refresh, openRun }: 
     });
   }
 
-  return <section className="panel">
+  return <><section className="panel">
     <div className="panel-heading">
       <div><h2>{project.name}</h2><p>{project.archivedAt ? 'Projeto arquivado' : 'Aplicativo de demonstração Study Lab'}</p></div>
       <div className="actions">
@@ -689,11 +787,57 @@ function ProjectTests({ path, project, canWrite, canManage, refresh, openRun }: 
           openRun={openRun} />}
       </li>;
     })}</ul> : <p className="empty">Nenhum roteiro salvo.</p> : !tests?.error && <p className="empty" role="status">Carregando roteiros…</p>}
-  </section>;
+  </section>
+    {canBindGitHub && <GitHubBindingsPanel path={path} tests={project.archivedAt ? [] : tests?.value?.items ?? []} />}
+  </>;
 }
 
-function Report({ path, runId, close, canAnalyze, onFeedback }: {
-  path: string; runId: string; close: () => void; canAnalyze: boolean; onFeedback: () => void;
+function GitHubPullRequests({ endpoint }: { endpoint: string }) {
+  const [requested, setRequested] = useState(false);
+  const [revision, setRevision] = useState(0);
+  const result = useResource<{ items: { number: number; title: string; url: string }[] }>(
+    requested ? endpoint + '/github/pull-requests' : null, revision,
+  );
+  return <div className="panel-footer">
+    {(!requested || result?.error) && <button onClick={() => {
+      setRequested(true);
+      setRevision((value) => value + 1);
+    }}>{result?.error ? 'Tentar consultar novamente' : 'Consultar pull requests no GitHub'}</button>}
+    {requested && !result && <p role="status">Consultando o GitHub…</p>}
+    <ErrorLine>{result?.error}</ErrorLine>
+    {result?.value && (result.value.items.length ? <ul>{result.value.items.map(({ number, title, url }) =>
+      <li key={number}><a href={url} target="_blank" rel="noreferrer">#{number} {title}</a></li>,
+    )}</ul> : <p>Nenhum pull request associado ao commit.</p>)}
+  </div>;
+}
+
+function GitHubCheckButton({ endpoint }: { endpoint: string }) {
+  const [busy, setBusy] = useState(false);
+  const [published, setPublished] = useState(false);
+  const [error, setError] = useState('');
+  async function publish() {
+    setBusy(true);
+    setError('');
+    try {
+      await api(endpoint + '/github/check', { method: 'POST' });
+      setPublished(true);
+    } catch (cause) {
+      setError(message(cause));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return <div className="panel-footer">
+    {!published && <button disabled={busy} onClick={() => void publish()}>
+      {busy ? 'Publicando…' : 'Publicar resultado no GitHub'}
+    </button>}
+    {published && <p role="status">Resultado publicado no GitHub.</p>}
+    <ErrorLine>{error}</ErrorLine>
+  </div>;
+}
+
+function Report({ path, runId, close, canAnalyze, canPublishCheck, onFeedback }: {
+  path: string; runId: string; close: () => void; canAnalyze: boolean; canPublishCheck: boolean; onFeedback: () => void;
 }) {
   const endpoint = path + '/test-runs/' + runId;
   const [complete, setComplete] = useState(false);
@@ -712,6 +856,9 @@ function Report({ path, runId, close, canAnalyze, onFeedback }: {
     <ErrorLine>{result?.error || (report?.error && 'A execução encontrou um erro de infraestrutura.')}</ErrorLine>
     {!run && !result?.error && <p className="empty" role="status">Carregando execução…</p>}
     {run && !run.finishedAt && <p className="empty" role="status">{run.status === 'RUNNING' ? 'O Chromium está executando o roteiro.' : 'Aguardando o executor.'}</p>}
+    {run?.githubRun && <p className="panel-footer">Deploy GitHub {run.githubRun.deploymentId} · commit <code>{run.githubRun.commitSha.slice(0, 12)}</code></p>}
+    {run?.githubRun && <GitHubPullRequests endpoint={endpoint} />}
+    {run?.githubRun && run.finishedAt && canPublishCheck && <GitHubCheckButton endpoint={endpoint} />}
     {report?.steps && <div className="report-body">
       <div><h3><Terminal size={15} /> Etapas da execução</h3>
         <ol className="steps">{report.steps.map((step) => <li key={step.position}>
